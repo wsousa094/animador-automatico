@@ -722,12 +722,30 @@ def montar():
         ass += f'Dialogue: 1,{_t(0)},{_t(tempos[-1]["fim"] + 1)},T,,0,0,0,,{perg.replace(chr(10), " ")}\n'
         (SAIDA / 'leg.ass').write_text(ass, encoding='utf-8')
     fontes = f":fontsdir={PASTA_FONTES}" if PASTA_FONTES.exists() else ''
-    vf = (';'.join(filtro) + f';[{ultimo}]' if filtro else '[0:v]') + f"ass={SAIDA / 'leg.ass'}{fontes}[vf]"
+    # faixa de cor "tv" (padrão de celular): yuvj420p/"pc" deixa a tela preta em alguns players
+    vf = (';'.join(filtro) + f';[{ultimo}]' if filtro else '[0:v]') + f"ass={SAIDA / 'leg.ass'}{fontes},scale=out_range=tv,format=yuv420p[vf]"
     subprocess.run(['ffmpeg', '-y', '-v', 'error', *entradas, '-i', str(SAIDA / 'voz.mp3'), '-filter_complex', vf,
                     '-map', '[vf]', '-map', f'{len(partes)}:a', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p',
+                    '-color_range', 'tv', '-profile:v', 'high', '-level', '4.1',
                     '-c:a', 'aac', '-b:a', '160k', '-shortest', '-movflags', '+faststart', str(SAIDA / 'video.mp4')], check=True)
     subprocess.run(['ffmpeg', '-y', '-v', 'error', '-ss', '0.8', '-i', str(SAIDA / 'video.mp4'), '-frames:v', '1', '-q:v', '3', str(SAIDA / 'capa.jpg')], check=True)
     log(f'vídeo pronto: {duracao(SAIDA / "video.mp4"):.1f}s')
+
+
+def relatar(tipo, msg=''):
+    """Avisa o suporte do Animô (aba Suporte do painel): vídeo pronto ou erro. Nunca atrapalha o robô."""
+    try:
+        titulo = ''
+        if (SAIDA / 'historia.json').exists():
+            titulo = json.loads((SAIDA / 'historia.json').read_text(encoding='utf-8')).get('titulo', '')
+        corpo = json.dumps({'tipo': tipo, 'repo': os.environ.get('GITHUB_REPOSITORY', ''), 'id': os.environ.get('ID', ''),
+                            'tema': os.environ.get('TEMA', '')[:200], 'estilo': os.environ.get('ESTILO', ''),
+                            'titulo': str(titulo)[:120], 'msg': str(msg)[:400]}).encode()
+        req = urllib.request.Request('https://animador-automatico.pages.dev/api/relato', data=corpo, method='POST',
+                                     headers={'Content-Type': 'application/json', 'User-Agent': 'animo-robo'})
+        urllib.request.urlopen(req, timeout=10).read()
+    except Exception as e:  # noqa: BLE001
+        log('aviso ao suporte falhou (sem problema):', e)
 
 
 if __name__ == '__main__':
@@ -736,8 +754,11 @@ if __name__ == '__main__':
         log('pulando', etapa, 'por causa do erro anterior'); sys.exit(0)
     try:
         {'historia': historia, 'imagens': imagens, 'voz': voz, 'montar': montar}[etapa]()
+        if etapa == 'montar':
+            relatar('pronto')
     except Exception as e:  # noqa: BLE001
         (SAIDA / 'erro.txt').write_text(f'{etapa}: {e}', encoding='utf-8')
         log('ERRO:', e)
+        relatar('erro', f'{etapa}: {e}')
         # sai sem "falha" no GitHub: o cliente não recebe e-mail de "Run failed" e o app mostra o motivo
         sys.exit(0)
