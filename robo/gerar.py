@@ -256,6 +256,7 @@ Regras da cena 3D de cada fala ("spec"):
 - Pelo menos uma peça com "anim" em cada cena, mostrando a ação que a fala descreve (o elevador subindo, a água caindo, a engrenagem girando...).
 - Mantenha o mesmo cenário base entre as cenas seguidas, mudando o que acontece e o ângulo da câmera, pra parecer um vídeo contínuo.
 {KIT_3D}
+{kit_modelos() if NOVO else ''}
 Responda só em JSON: {{"titulo": str, "pergunta": str, "cenas": [{{"fala": str, "destaque": str, "spec": {{...cena...}}}}], "legenda": str}}
 ("destaque" é a palavra mais forte da fala; "legenda" é a legenda do post com 2 a 3 frases, um emoji, chamada pra comentar e 4 hashtags.)"""
     h = gemini_texto(prompt)
@@ -287,6 +288,7 @@ Regras da cena 3D de cada fala ("spec"):
 - 5 a 16 peças. Pelo menos um boneco com "anim" de atuação por cena. Use "balao" quando um personagem fala. Fundo e chão com cores que combinem com o lugar (sala, rua, quarto).
 {KIT_3D}
 {KIT_HIST}
+{kit_modelos() if NOVO else ''}
 Responda só em JSON: {{"titulo": str, "pergunta": str, "elenco": {{...}}, "cenas": [{{"fala": str, "destaque": str, "spec": {{...cena...}}}}], "legenda": str}}
 ("destaque" é a palavra mais forte da fala; "legenda": 2 a 3 frases, um emoji, chamada pra comentar e 4 hashtags.)"""
     h = gemini_texto(prompt)
@@ -301,8 +303,47 @@ Responda só em JSON: {{"titulo": str, "pergunta": str, "elenco": {{...}}, "cena
     return h
 
 
+MODO_3D = {
+    'curio3d': 'CURIOSIDADE: conte fatos reais e surpreendentes sobre o tema, um fato novo por fala.',
+    'explica3d': 'COMO FUNCIONA: explique passo a passo, do jeito mais visual possível, como a coisa do tema funciona.',
+    'ese3d': 'E SE...?: explique com ciência real, passo a passo, o que aconteceria nessa situação.',
+}
+
+
+def historia_3d_img(tema, n, estilo):
+    """3D de verdade: cada fala vira uma imagem 3D de cinema mostrando EXATAMENTE o que a fala diz
+    (no lugar das 7 cenas prontas ou das maquetes de caixa, que não tinham nada a ver com o assunto)."""
+    prompt = f"""Você é roteirista e diretor de arte de vídeos virais curtos (Reels/TikTok) em português do Brasil, narrados sobre imagens 3D de cinema.
+Tema: "{tema}". Tipo de vídeo: {MODO_3D[estilo]}
+Regras do roteiro:
+- Só fatos reais, conhecidos e verificáveis. Se não tiver certeza de um número, não use número. Nada inventado.
+- Exatamente {n} falas de narração, curtas (8 a 22 palavras), linguagem simples e animada do Brasil.
+- A fala 1 é o GANCHO: pergunta ou afirmação surpreendente que prende em 2 segundos. Nada de "olá".
+- Cada fala traz uma informação nova. {FINAIS.get(env('FINAL'), FINAIS['Pergunta pra comentar'])}
+- "pergunta": título curto do vídeo (até 40 caracteres).
+Regras da imagem de cada fala ("imagem", em inglês, até 45 palavras):
+- Mostre de forma LITERAL e concreta o que aquela fala diz: o objeto, o lugar, o fenômeno ou a ação exata. Ex.: fala sobre o oceano cobrindo continentes -> "giant ocean wave crashing over a coastal city seen from above".
+- Um assunto principal bem grande e claro no centro, com fundo detalhado do lugar certo. Enquadramento variado entre as falas (plano aberto épico, close no detalhe, vista de cima, vista de dentro em corte).
+- Pessoas só se a fala pedir, no máximo 1, sem rosto em close. Nada de texto, letras ou números escritos na imagem.
+- Mantenha a mesma paleta e o mesmo lugar entre falas seguidas quando o assunto continuar, pra parecer um vídeo contínuo.
+- "destaque": a palavra mais forte da fala.
+- "legenda": legenda do post com 2 a 3 frases curtas, um emoji, chamada pra comentar e 4 hashtags.
+Responda só em JSON: {{"titulo": str, "pergunta": str, "cenario": str, "cenas": [{{"fala": str, "imagem": str, "destaque": str}}], "legenda": str}}
+("cenario": o lugar/ambiente principal do vídeo em inglês, com cores e luz, em até 25 palavras)."""
+    h = gemini_texto(prompt)
+    h['cenas'] = h['cenas'][:n]
+    h['personagem'], h['elenco'] = '', []
+    return h
+
+
 def historia():
     tema, estilo = env('TEMA'), env('ESTILO', 'drama')
+    if estilo in ESTILOS_IMG_3D:
+        n = CENAS_POR_DURACAO.get(env('DURACAO', '45s'), 7)
+        h = historia_3d_img(tema, n, estilo)
+        (SAIDA / 'historia.json').write_text(json.dumps(h, ensure_ascii=False, indent=1), encoding='utf-8')
+        log('3D (imagens de cinema):', h.get('pergunta') or h['titulo'], '|', len(h['cenas']), 'cenas')
+        return
     if estilo in ('explica3d', 'ese3d', 'historia3d'):
         n = CENAS_POR_DURACAO.get(env('DURACAO', '45s'), 7)
         h = historia_conto3d(tema, n) if estilo == 'historia3d' else historia_explica(tema, n, estilo)
@@ -457,9 +498,9 @@ def prompt_cena(h, c, arte):
     outros = [e for e in (h.get('elenco') or []) if isinstance(e, dict) and e.get('nome') and e.get('nome', '').lower() in cena.lower()][:1]
     partes = [f"{arte}. Vertical 9:16 frame. Scene: {cena}.",
               f"Setting with a detailed background: {_curto(h['cenario'], 200)}." if h.get('cenario') else 'Detailed background environment.',
-              f"Main character, same as the reference image (face, hair, clothes, colors): {_curto(h['personagem'], 220)}.",
+              f"Main character, same as the reference image (face, hair, clothes, colors): {_curto(h['personagem'], 220)}." if h.get('personagem') else 'One clear main subject, large and centered, filling the frame.',
               ' '.join(f"{e['nome']}: {_curto(e.get('visual', ''), 140)}." for e in outros),
-              "Each person shown one time, natural anatomy with two arms and two hands each, clean simple poses.",
+              "Each person shown one time, natural anatomy with two arms and two hands each, clean simple poses." if h.get('personagem') else '',
               f"Same art style in every scene: {arte}. Image without any text."]
     return ' '.join(x for x in partes if x)
 
@@ -469,15 +510,17 @@ def imagens():
     if env('ESTILO') in ESTILOS_3D:
         preparar_3d()
         return
-    arte = ARTES.get(env('ARTE', 'Cartoon 2D'), ARTES['Cartoon 2D'])
+    arte = ARTE_3D if env('ESTILO') in ESTILOS_IMG_3D else ARTES.get(env('ARTE', 'Cartoon 2D'), ARTES['Cartoon 2D'])
     seed = sum(map(ord, h['titulo'])) % 100000
     ref = SAIDA / 'personagem.png'
-    try:
-        ref.write_bytes(cf_imagem(f"{arte}. Character reference, single character, full body, neutral pose, plain light background. {h['personagem']}", 768, 768, seed=seed))
-        refs = [ref]
-        log('personagem ok')
-    except ImagemRecusada as e:
-        refs = []; log('   personagem recusado, sigo sem referência:', e)
+    refs = []
+    if h.get('personagem'):
+        try:
+            ref.write_bytes(cf_imagem(f"{arte}. Character reference, single character, full body, neutral pose, plain light background. {h['personagem']}", 768, 768, seed=seed))
+            refs = [ref]
+            log('personagem ok')
+        except ImagemRecusada as e:
+            log('   personagem recusado, sigo sem referência:', e)
     feitas = []
     for i, c in enumerate(h['cenas']):
         p = prompt_cena(h, c, arte)
@@ -501,7 +544,60 @@ TOM = {'drama': 'dramático e envolvente', 'medo': 'baixo, tenso e misterioso', 
        'suspense': 'tenso e misterioso', 'romance': 'suave e apaixonado', 'motiva': 'inspirador e forte', 'curio': 'curioso e animado',
        'decide': 'envolvente, de quem conta uma fofoca', 'familia': 'indignado e engraçado', 'curio3d': 'curioso, animado e impressionado',
        'explica3d': 'curioso e didático, como quem revela um segredo', 'ese3d': 'curioso, intrigado e animado', 'historia3d': 'contador de história envolvente, com suspense e humor'}
-ESTILOS_3D = ('curio3d', 'explica3d', 'ese3d', 'historia3d')
+# NOVO 3D (imagens 3D de cinema) + câmera com movimento: liberado primeiro só no robô do dono pra ele testar.
+# Pra liberar pra todos depois, troque NOVO por True.
+NOVO = True   # liberado pra todos os robôs a pedido do Kaic (05/12)
+# No NOVO: curiosidade 3D vira imagens 3D de cinema; explicativos/histórias 3D usam o motor 3D com MODELOS DE VERDADE do banco.
+ESTILOS_3D = ('explica3d', 'ese3d', 'historia3d') if NOVO else ('curio3d', 'explica3d', 'ese3d', 'historia3d')
+ESTILOS_IMG_3D = ('curio3d',) if NOVO else ()
+# banco de modelos fica no branch "modelos" (fora do main: não pesa na cópia de cada cliente nem no checkout de cada vídeo)
+MODELOS_URL = 'https://raw.githubusercontent.com/kaicj29-sudo/robo-animador/modelos/'
+_CAT = None
+
+
+def catalogo_modelos():
+    """Catálogo do banco de modelos 3D (CC0): {nome: {pt, cat, alt, anim}}. Vazio se não der pra baixar."""
+    global _CAT
+    if _CAT is None:
+        try:
+            _CAT = json.loads(http(MODELOS_URL + 'catalogo.json', timeout=30)[0].decode())
+        except Exception as e:  # noqa: BLE001
+            log('   catálogo de modelos indisponível:', e); _CAT = {}
+    return _CAT
+
+
+def kit_modelos():
+    cat = catalogo_modelos()
+    if not cat:
+        return ''
+    grupos = {}
+    for nome, v in cat.items():   # nomes já descritivos (ex.: adjustable_wrench) vão sem tradução pra economizar texto
+        extra = [] if v.get('pt', '').lower().replace(' ', '_') == nome.lower() else [v.get('pt', '')]
+        if v.get('anim'):
+            extra.append('anima')
+        grupos.setdefault(v['cat'], []).append(nome + (f" ({', '.join(x for x in extra if x)})" if any(extra) else ''))
+    linhas = '\n'.join(f'  {g}: ' + ', '.join(sorted(n)) for g, n in sorted(grupos.items()))
+    return f'''MODELOS 3D PRONTOS (detalhados, bem melhores que caixa/cilindro: USE SEMPRE que existir um que represente o que a fala diz):
+- {{"tipo":"modelo","nome":"nome exato da lista","pos":[x,0,z],"rot":[0,graus,0],"escala":1,"anim":{{...}}}}  (já fica no tamanho real e apoiado no chão; "escala" aumenta/diminui; pessoas e animais "anima" aceitam anim "andar" (com "para"), "correr", "acenar", "pular", "sentar", "voar", "cair", "tremer")
+{linhas}
+Tamanho: os objetos vêm no tamanho REAL (uma ferramenta tem uns 30 cm). Quando um objeto pequeno é o assunto da fala, use "escala" de 3 a 8 e câmera perto ("dist" 3 a 5) pra ele aparecer grande; peças da categoria "peca" já vêm em destaque.
+Use caixa/cilindro/cano só para o que NÃO existe na lista (máquinas por dentro, paredes em corte). Pessoas: prefira os modelos "homem/mulher (personagem)" a "boneco".'''
+
+
+def baixar_modelos(nomes):
+    pasta = PASTA_3D / 'modelos'; pasta.mkdir(parents=True, exist_ok=True)
+    cat = catalogo_modelos()
+    if cat:
+        (pasta / 'catalogo.json').write_text(json.dumps(cat, ensure_ascii=False), encoding='utf-8')
+    for n in sorted(set(nomes)):
+        if n not in cat or (pasta / f'{n}.json.gz').exists():
+            continue
+        try:
+            (pasta / f'{n}.json.gz').write_bytes(http(MODELOS_URL + f'{n}.json.gz', timeout=60)[0])
+        except Exception as e:  # noqa: BLE001
+            log('   modelo', n, 'falhou:', e)
+ARTE_3D = ('high quality 3D CGI render, cinematic animated movie quality, realistic materials and textures, '
+           'volumetric lighting, dramatic depth of field, vivid colors, highly detailed, octane render')
 
 
 VOZES_EDGE = {'Puck': ('pt-BR-AntonioNeural', '+0%', '+0Hz'), 'Kore': ('pt-BR-FranciscaNeural', '+0%', '+0Hz'),
@@ -690,16 +786,37 @@ def montar():
             plano['partes'].append({'cena': c.get('cena3d', 'espaco'), 'texto': c.get('texto3d', ''), 'dur': round(d, 3), 'seed': sum(map(ord, h['titulo'])) % 997 + i,
                                     'spec': c.get('spec'), 'saida': str(SAIDA / f'parte_{i:02d}.mp4')})
             partes.append((SAIDA / f'parte_{i:02d}.mp4', d))
+        baixar_modelos([o.get('nome', '') for pt in plano['partes'] for o in ((pt.get('spec') or {}).get('objetos') or []) if isinstance(o, dict) and o.get('tipo') == 'modelo'])
         (SAIDA / 'plano3d.json').write_text(json.dumps(plano, ensure_ascii=False), encoding='utf-8')
         subprocess.run(['node', str(PASTA_3D / 'cena3d.js'), str(SAIDA / 'plano3d.json')], cwd=PASTA_3D, check=True)
+    # Movimento de câmera de verdade: zoom forte + deslize; fala longa ganha um 2º enquadramento (mais fechado) no meio,
+    # pra tela mudar a cada 2-3 s sem gastar imagem extra.
+    movs = [("1+0.20*on/{N}", "(iw-iw/zoom)/2", "(ih-ih/zoom)/2"),                       # aproxima no centro
+            ("1.50-0.22*on/{N}", "(iw-iw/zoom)*(0.25+0.5*on/{N})", "(ih-ih/zoom)*0.45"),  # close que afasta deslizando pra direita
+            ("1.15+0.10*on/{N}", "(iw-iw/zoom)*(0.75-0.5*on/{N})", "(ih-ih/zoom)*0.35"),  # aproxima deslizando pra esquerda
+            ("1.55-0.15*on/{N}", "(iw-iw/zoom)/2", "(ih-ih/zoom)*(0.2+0.4*on/{N})")]      # close que desce
+    def plano(img, n, k, destino):
+        z, x, y = (e.replace('{N}', str(n)) for e in movs[k % len(movs)])
+        subprocess.run(['ffmpeg', '-y', '-v', 'error', '-loop', '1', '-i', str(img),
+                        '-vf', f"scale=1296:2304,zoompan=z='{z}':x='{x}':y='{y}':d={n}:s=1080x1920:fps=30,format=yuv420p",
+                        '-frames:v', str(n), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', str(destino)], check=True)
     for i, t in enumerate(tempos if not partes else []):
         d = t['fim'] - t['ini'] + (0.4 if i < len(tempos) - 1 else 0)
         n = max(2, int(d * 30))
-        z = "'min(1+0.0009*on,1.15)'" if i % 2 == 0 else "'max(1.15-0.0009*on,1.0)'"
-        saida = SAIDA / f'parte_{i:02d}.mp4'
-        subprocess.run(['ffmpeg', '-y', '-v', 'error', '-loop', '1', '-i', str(SAIDA / f'cena_{i:02d}.png'),
-                        '-vf', f"scale=1296:2304,zoompan=z={z}:x='iw/2-(iw/zoom/2)+sin(on/45)*12':y='ih/2-(ih/zoom/2)':d={n}:s=1080x1920:fps=30,format=yuv420p",
-                        '-frames:v', str(n), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', str(saida)], check=True)
+        img, saida = SAIDA / f'cena_{i:02d}.png', SAIDA / f'parte_{i:02d}.mp4'
+        if not NOVO:   # versão atual dos clientes (até o dono aprovar a nova)
+            z = "'min(1+0.0009*on,1.15)'" if i % 2 == 0 else "'max(1.15-0.0009*on,1.0)'"
+            subprocess.run(['ffmpeg', '-y', '-v', 'error', '-loop', '1', '-i', str(img),
+                            '-vf', f"scale=1296:2304,zoompan=z={z}:x='iw/2-(iw/zoom/2)+sin(on/45)*12':y='ih/2-(ih/zoom/2)':d={n}:s=1080x1920:fps=30,format=yuv420p",
+                            '-frames:v', str(n), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', str(saida)], check=True)
+        elif d > 3.6:
+            n1 = n // 2
+            a, b = SAIDA / f'parte_{i:02d}a.mp4', SAIDA / f'parte_{i:02d}b.mp4'
+            plano(img, n1, 2 * i, a); plano(img, n - n1, 2 * i + 1, b)
+            (SAIDA / 'lista_planos.txt').write_text(f"file '{a.resolve()}'\nfile '{b.resolve()}'\n", encoding='utf-8')
+            subprocess.run(['ffmpeg', '-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', str(SAIDA / 'lista_planos.txt'), '-c', 'copy', str(saida)], check=True)
+        else:
+            plano(img, n, 2 * i, saida)
         partes.append((saida, d))
     entradas, filtro, ultimo, desloc = [], [], '0:v', 0.0
     for i, (p, d) in enumerate(partes):
